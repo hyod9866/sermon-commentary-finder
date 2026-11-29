@@ -8,7 +8,7 @@
  * ------------------------------------------------------------------ */
 'use strict';
 
-const { Plugin, ItemView, Notice, PluginSettingTab, Setting, setIcon, MarkdownView, MarkdownRenderer, requestUrl, Platform } = require('obsidian');
+const { Plugin, ItemView, Notice, PluginSettingTab, Setting, setIcon, addIcon, MarkdownView, MarkdownRenderer, requestUrl, Platform } = require('obsidian');
 
 const VIEW_TYPE = 'sermon-commentary-view';
 const VIEW_TYPE_DICT = 'sermon-bible-dictionary-view';
@@ -446,10 +446,11 @@ function extractGrandVerseEntries(e, bookData, idx) {
   const subs = [];
   const lines = rawText.replace(/\r\n/g, '\n').split('\n');
   const verseHeadRes = [
-    /^\*\*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~]\s*(\d{1,3}))?(?:\s+([^*]+?))?\*\*/,
+    /^\*\*\s*[•●]?\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~]\s*(\d{1,3}))?(?:\s+([^*]+?))?\*\*/,
     /^<div\s+class=["']scf-verse-head["']>\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~]\s*(\d{1,3}))?(?:\s+([^<]+?))?\s*<\/div>/i,
     /^####\s*[•●]?\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~]\s*(\d{1,3}))?(?:\s*[—\-–]?\s*\*\*([^*]+)\*\*)?/,
-    /^[•●]?\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~]\s*(\d{1,3}))?\s+([가-힣A-Za-z‘"'(][^\n]{1,40}[.·])/,
+    /^[•●]?\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~]\s*(\d{1,3}))?\s+([가-힣A-Za-z‘"'(\[][^\n]{1,80}?[.·?!…:])/,
+    /^[•●]?\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~]\s*(\d{1,3}))?\s+([가-힣A-Za-z‘"'(\[][^\n]{1,45})$/,
   ];
 
   for (const rawLine of lines) {
@@ -762,9 +763,11 @@ function applyCrossRefLinksSafe(htmlOrMd) {
 
 function formatStructuredGrandText(text) {
   let res = normalizeCommentaryTextFixes(text);
-  // 0. 관주 등 본문 내 <한글> 꺾쇠가 HTML 태그로 삼켜지지 않도록 전각 〈한글〉로 정규화 & 테이블 중복 태그 정리
+  // 0. 관주 등 본문 내 <한글> 꺾쇠가 HTML 태그로 삼켜지지 않도록 전각 〈한글〉로 정규화 & 테이블 중복 태그 & 누락된 헤딩 공백 정리
   res = res.replace(/<([가-힣][^>\n<]{0,24})>/g, '〈$1〉');
   res = res.replace(/<\/tbody>\s*<\/tbody>/gi, '</tbody>');
+  res = res.replace(/^[ \t]*(#{1,4})([^\s#\n])/gm, '$1 $2');
+  res = res.replace(/^[ \t]+(#{1,4}\s+)/gm, '$1');
   // 잘못 H4로 묶인 강해주석 절 표제 복구
   res = res.replace(
     /^####\s*[•●]?\s*(\d{1,3})\s*[:：]\s*(\d{1,3}(?:\s*[-~]\s*\d{1,3})?)\s*[—\-–]?\s*\*\*([^*]+)\*\*[ \t]*(.*)$/gm,
@@ -802,7 +805,10 @@ function formatStructuredGrandText(text) {
   // 4. 강해주석 단락 해설 박스 (:::box ... :::)
   res = res.replace(/(?:^|\n):::box(?:-cont)?(?:[ \t]+([^\n]*))?\n([\s\S]*?)\n:::/g, (m, title, body) => {
     const cleanTitle = (title || '단락 해설').trim();
-    const cleanBody = body.trim();
+    const cleanBody = body.trim().replace(/^(#{1,4})\s+([^\n]+)$/gm, (_, hashes, htxt) => {
+      const lvl = Math.min(4, Math.max(2, hashes.length));
+      return `<h${lvl}>${htxt.trim()}</h${lvl}>`;
+    });
     return `\n\n<div class="scf-passage-box">\n  <div class="scf-passage-title">📌 ${cleanTitle}</div>\n  <div class="scf-passage-body">\n\n${cleanBody}\n\n</div>\n</div>\n\n`;
   });
 
@@ -821,6 +827,7 @@ function formatStructuredGrandText(text) {
   res = res.replace(/^####\s+(\d+\.\s*[^:\n]{1,35}\s*[:：])[ \t]+(.+)$/gm, (_, lead, rest) => `\n\n**${lead.trim()}** ${rest.trim()}\n\n`);
   res = res.replace(/^####\s+(?![•●])(\d+\.)[ \t]+([^\n]{45,})$/gm, (_, num, rest) => `\n\n**${num}** ${rest.trim()}\n\n`);
   res = res.replace(/([^\n])\n(#{1,4}\s+)/g, '$1\n\n$2');
+  res = res.replace(/(<\/(?:div|table|blockquote)>)[ \t]*\n?(#{1,4}\s+)/gi, '$1\n\n$2');
 
   // 6. 핵심 성구 관주 2열 정렬 행 (`신 4:29  그러나 네가...`) & 강조 키워드 `〈...〉`
   if (/##\s*핵심\s*성구\s*관주/.test(res)) {
@@ -847,11 +854,17 @@ function formatStructuredGrandText(text) {
     });
   }
 
-  // 8. 강해주석 절 시작 고딕 볼드 표제 (**18:1 바울이 아덴을 떠나.** / **18:25 일찍 주의 도를…가르치나.**)
-  res = res.replace(/(?:^|\n)\*\*(\d{1,3}\s*[:：]\s*\d{1,3}(?:\s*[-~]\s*\d{1,3})?\s+[^\s*][^*\n]*?)\*\*[ \t]*/g, (m, heading) => {
+  // 8. 강해주석 절 시작 고딕 볼드 표제 (**18:1 바울이 아덴을 떠나.** / **• 18:25 일찍 주의 도를…가르치나.**)
+  res = res.replace(/(?:^|\n)\*\*\s*[•●]?\s*(\d{1,3}\s*[:：]\s*\d{1,3}(?:\s*[-~]\s*\d{1,3})?\s+[^\s*][^*\n]*?)\*\*[ \t]*/g, (m, heading) => {
     const cleanH = heading.replace(/\s*[:：]\s*/g, ':').trim();
     return `\n\n<div class="scf-verse-head">${cleanH}</div>\n\n`;
   });
+  if (/##\s*강해\s*주석/.test(res)) {
+    res = res.replace(/^[•●]?\s*(\d{1,3}\s*[:：]\s*\d{1,3}(?:\s*[-~]\s*\d{1,3})?\s+[가-힣A-Za-z‘"'(\[][^\n]{1,65}?[.·?!…:])[ \t]*(.*)$/gm, (m, heading, rest) => {
+      const cleanH = heading.replace(/\s*[:：]\s*/g, ':').trim();
+      return rest ? `\n\n<div class="scf-verse-head">${cleanH}</div>\n\n${rest.trim()}` : `\n\n<div class="scf-verse-head">${cleanH}</div>\n\n`;
+    });
+  }
 
   // 9. 상호참조 링크 (HTML 태그 속성 밖에서만 치환)
   res = applyCrossRefLinksSafe(res);
@@ -1193,7 +1206,7 @@ class CommentaryView extends ItemView {
   }
   getViewType() { return VIEW_TYPE; }
   getDisplayText() { return '주석 찾기'; }
-  getIcon() { return 'library'; }
+  getIcon() { return 'commentary-c'; }
 
   recordLastFocused() {
     try {
@@ -1853,6 +1866,7 @@ class CommentaryView extends ItemView {
         if (evt) evt.stopPropagation();
         const prev = this._navHistory.pop();
         if (prev) {
+          this._pendingRestoreScrollTop = typeof prev.scrollTop === 'number' ? prev.scrollTop : null;
           if (prev.ref && (prev.ref.b !== this.current?.b || prev.ref.ch !== this.current?.ch)) {
             if (prev.entry) this.lastSelectedKey = getEntryDomKey(prev.entry);
             this.search(refLabel(prev.ref, this.plugin));
@@ -1944,6 +1958,16 @@ class CommentaryView extends ItemView {
       } else {
         targetContainer.addClass('scf-grand-article');
       }
+      targetContainer.querySelectorAll('p, li').forEach((elNode) => {
+        const rawT = (elNode.textContent || '').trim();
+        const hm = rawT.match(/^(#{1,4})\s+(.+)$/);
+        if (hm) {
+          const lvl = Math.min(4, Math.max(2, hm[1].length));
+          const hEl = document.createElement(`h${lvl}`);
+          hEl.textContent = hm[2].trim();
+          elNode.replaceWith(hEl);
+        }
+      });
       targetContainer.querySelectorAll('h3').forEach((h3) => {
         const t = (h3.textContent || '').trim();
         if (/■/.test(t) || /\s[—\-–]\s/.test(t)) {
@@ -1959,7 +1983,8 @@ class CommentaryView extends ItemView {
             if (!this._navHistory) this._navHistory = [];
             this._navHistory.push({
               entry: navEntry || e,
-              ref: this.current
+              ref: this.current,
+              scrollTop: scrollContainer.scrollTop
             });
             this.search(targetRef);
           }
@@ -1980,27 +2005,35 @@ class CommentaryView extends ItemView {
         contentEl.createEl('pre', { text: txt || '' });
       }
       polishRenderedCommentary(contentEl, e);
-      const scrollTargetV1 = e._isGrandVerseSub ? v1 : (r && r.v1 > 0 && ch === r.ch && v1 === 0 ? r.v1 : 0);
-      if (scrollTargetV1 > 0) {
-        const targets = contentEl.querySelectorAll('.scf-verse-head, .scf-qt-item, h4, .scf-passage-title');
-        let matched = null;
-        for (const node of targets) {
-          const rawTxt = (node.textContent || '').trim().replace(/^📌\s*/, '');
-          const m = rawTxt.match(/^[•●]?\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~]\s*(\d{1,3}))?/);
-          if (!m) continue;
-          const mc = parseInt(m[1], 10);
-          const mv1 = parseInt(m[2], 10);
-          const mv2 = m[3] ? parseInt(m[3], 10) : mv1;
-          if (mc === ch && scrollTargetV1 >= mv1 && scrollTargetV1 <= mv2) {
-            matched = node;
-            if (!node.classList.contains('scf-passage-title')) break;
+      if (typeof this._pendingRestoreScrollTop === 'number') {
+        const restoreTop = this._pendingRestoreScrollTop;
+        this._pendingRestoreScrollTop = null;
+        setTimeout(() => {
+          try { scrollContainer.scrollTop = restoreTop; } catch (_) {}
+        }, 60);
+      } else {
+        const scrollTargetV1 = e._isGrandVerseSub ? v1 : (r && r.v1 > 0 && ch === r.ch && v1 === 0 ? r.v1 : 0);
+        if (scrollTargetV1 > 0) {
+          const targets = contentEl.querySelectorAll('.scf-verse-head, .scf-qt-item, h4, .scf-passage-title');
+          let matched = null;
+          for (const node of targets) {
+            const rawTxt = (node.textContent || '').trim().replace(/^📌\s*/, '');
+            const m = rawTxt.match(/^[•●]?\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~]\s*(\d{1,3}))?/);
+            if (!m) continue;
+            const mc = parseInt(m[1], 10);
+            const mv1 = parseInt(m[2], 10);
+            const mv2 = m[3] ? parseInt(m[3], 10) : mv1;
+            if (mc === ch && scrollTargetV1 >= mv1 && scrollTargetV1 <= mv2) {
+              matched = node;
+              if (!node.classList.contains('scf-passage-title')) break;
+            }
           }
-        }
-        if (matched) {
-          matched.classList.add('scf-verse-target-flash');
-          setTimeout(() => {
-            try { matched.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (_) {}
-          }, 50);
+          if (matched) {
+            matched.classList.add('scf-verse-target-flash');
+            setTimeout(() => {
+              try { matched.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (_) {}
+            }, 50);
+          }
         }
       }
     };
@@ -2270,7 +2303,7 @@ class BibleDictionaryView extends ItemView {
 
   getViewType() { return VIEW_TYPE_DICT; }
   getDisplayText() { return '성경사전'; }
-  getIcon() { return 'book-marked'; }
+  getIcon() { return 'dictionary-d'; }
 
   recordLastFocused() {
     try {
@@ -3079,10 +3112,23 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
       this.checkAndWarnLegacyData();
     }, 2500);
 
+    try {
+      addIcon(
+        'commentary-c',
+        '<path d="M 74 29 C 69 19 60 15 50 15 C 34 15 25 29 25 54 C 25 79 34 93 50 93 C 60 93 69 89 74 79" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>'
+      );
+      addIcon(
+        'dictionary-d',
+        '<path d="M 27 15 L 47 15 C 65 15 74 29 74 54 C 74 79 65 93 47 93 L 27 93 Z" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>'
+      );
+    } catch (e) {
+      console.warn('addIcon commentary-c/dictionary-d failed:', e);
+    }
+
     this.registerView(VIEW_TYPE, (leaf) => new CommentaryView(leaf, this));
-    this.addRibbonIcon('library', '주석 찾기', () => this.activateView());
+    this.addRibbonIcon('commentary-c', '주석 찾기', () => this.activateView());
     this.registerView(VIEW_TYPE_DICT, (leaf) => new BibleDictionaryView(leaf, this));
-    this.addRibbonIcon('book-marked', '성경사전', () => this.activateDictionaryView());
+    this.addRibbonIcon('dictionary-d', '성경사전', () => this.activateDictionaryView());
 
     this.addCommand({
       id: 'search-bible-dictionary-cursor',
@@ -3166,7 +3212,7 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
         if (r) {
           menu.addItem((item) => item
             .setTitle(`📚 주석 찾기: ${refLabel(r, this)}`)
-            .setIcon('library')
+            .setIcon('commentary-c')
             .onClick(() => this.findFor(text)));
         }
         // 성경사전 메뉴 항목 추가
@@ -3174,7 +3220,7 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
         if (term && term.length >= 2 && term.length <= 15 && !parseRef(term)) {
           menu.addItem((item) => item
             .setTitle(`📖 성경사전 검색: ${term}`)
-            .setIcon('book-marked')
+            .setIcon('dictionary-d')
             .onClick(async () => {
               await this.activateDictionaryView();
               const dictLeaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_DICT)[0];

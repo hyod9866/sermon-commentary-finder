@@ -1314,6 +1314,10 @@ class CommentaryView extends ItemView {
       if (!fromFollow) new Notice('장절을 알아보지 못했습니다. 예: 요 3:16 / 룻 2장 / 골 3:5');
       return false;
     }
+    if (r.ch > 0 && !r.v1) {
+      r.v1 = 1;
+      r.v2 = 1;
+    }
     const label = refLabel(r, this.plugin);
     if (this.inputEl && this.inputEl.value !== label) this.inputEl.value = label;
 
@@ -1847,6 +1851,19 @@ class CommentaryView extends ItemView {
     let isCorrected = !!correctedCandidate && !isCorrupted;
 
     let currentText = isCorrected ? (isCleanMack ? correctedCandidate.trim() : unwrapCommentary(correctedCandidate)) : rawOcrText;
+    if (file && file[0] === 'grand') {
+      if (kind === '본문&자료노트') {
+        const secMatch = currentText.match(/(?:^|\n)(#{1,3}\s*(?:본문\s*[&·]\s*자료\s*노트|자료\s*노트)\b)/i);
+        if (secMatch && typeof secMatch.index === 'number') {
+          currentText = currentText.slice(secMatch.index).trim();
+        }
+      } else if (kind === '장 개관' || kind === '개관') {
+        const nextMatch = currentText.match(/\n(#{1,3}\s*(?:본문\s*[&·]\s*자료\s*노트|자료\s*노트|강해\s*주석)\b)/i);
+        if (nextMatch && typeof nextMatch.index === 'number') {
+          currentText = currentText.slice(0, nextMatch.index).trim();
+        }
+      }
+    }
     let isShowingOriginal = !isCorrected;
 
     // 2. 리더 상단 헤더 (사용자 요청: 중복 타이틀 행 '[호크마 종합주석] 시 138:7' 삭제하여 본문 가독성 극대화)

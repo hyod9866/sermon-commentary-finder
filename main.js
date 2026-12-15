@@ -79,6 +79,7 @@ const DEFAULT_SETTINGS = {
   studyNotesRepo: 'hyod9866/sermon-study-notes', // 02~04 성경연구 노트 동기화 저장소
   autoSyncStudyNotes: true,   // 시작 시 신규/수정 연구노트 자동 동기화
   studyNotesHashes: {},       // 동기화된 연구노트 sha256 캐시
+  sourceOrder: [],            // 사용자 지정 주석 그룹 표시 순서 (source id 배열)
 };
 
 const PACK_DEFS = [
@@ -311,19 +312,19 @@ function parseMultiRef(input) {
 /**
  * 주어진 책 색인 항목들 중 검색한 장절(r)과 가장 정확하게 부합하는 항목을 점수제로 선별합니다.
  */
-function findBestEntry(bookEntries, r, idx) {
+function findBestEntry(bookEntries, r, idx, sourceOrder = []) {
   if (!bookEntries || !bookEntries.length) return null;
+  const rawSrcIds = Object.keys(idx.sources || {});
+  const orderList = [
+    ...(Array.isArray(sourceOrder) ? sourceOrder.filter(id => rawSrcIds.includes(id)) : []),
+    ...rawSrcIds.filter(id => !Array.isArray(sourceOrder) || !sourceOrder.includes(id)),
+  ];
   let best = null;
   let bestScore = -999999;
 
   for (const e of bookEntries) {
     const [b, e_ch, e_v1, e_v2, fi] = e;
-    const isHokma = idx.files[fi] && idx.files[fi][0] === 'hokma';
-    const isMatthew = idx.files[fi] && idx.files[fi][0] === 'matthew';
-    const isSpurgeon = idx.files[fi] && idx.files[fi][0] === 'spurgeon';
-    const isSpurgeonPs = idx.files[fi] && idx.files[fi][0] === 'spurgeon_psalms';
-    const isMackintosh = idx.files[fi] && idx.files[fi][0] === 'mackintosh';
-    const isGrand = idx.files[fi] && idx.files[fi][0] === 'grand';
+    const sid = idx.files[fi] && idx.files[fi][0];
     let score = 0;
 
     if (r.ch === 0) {
@@ -359,12 +360,10 @@ function findBestEntry(bookEntries, r, idx) {
       }
     }
 
-    if (isHokma) score += 300; // 호크마 정본 디지털 주석 최우선 가중치
-    else if (isMatthew) score += 200; // 매튜헨리 주석 차선 가중치
-    else if (isSpurgeonPs) score += 190; // 스펄전 시편강해 가중치
-    else if (isMackintosh) score += 180; // 매킨토시 모세오경 가중치
-    else if (isSpurgeon) score += 150; // 스펄전 설교전집 가중치
-    else if (isGrand) score += 50; // 그랜드종합주석 기본 가중치
+    const orderPos = sid ? orderList.indexOf(sid) : -1;
+    if (orderPos >= 0) {
+      score += (orderList.length - orderPos) * 100;
+    }
 
     if (score > bestScore) {
       bestScore = score;
@@ -478,6 +477,55 @@ function extractGrandVerseEntries(e, bookData, idx) {
     sub._parentEntry = e;
     subs.push(sub);
   }
+
+  return subs.length >= 2 ? subs : null;
+}
+
+function extractOxfordVerseEntries(e, bookData, idx) {
+  if (!e || !bookData) return null;
+  const [b, ch, v1, , fi, p1, p2, ki] = e;
+  if (ch <= 0 || v1 > 0) return null;
+  if (!idx.files[fi] || idx.files[fi][0] !== 'oxford') return null;
+
+  const rawText = getEntryCorrected(e, bookData);
+  if (!rawText) return null;
+
+  const byVerse = new Map();
+  const lines = rawText.replace(/\r\n/g, '\n').split('\n');
+  const lemmaRe = /^\*\*\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~]\s*(\d{1,3}))?\s+([^*]+?)\*\*/;
+  const quoteRe = /^>\s*\*\*(\d{1,3})\*\*\s+([^\n]+)/;
+
+  for (const rawLine of lines) {
+    const t = rawLine.trim();
+    if (!t) continue;
+    let mv1 = 0;
+    let headPhrase = '';
+    const lm = t.match(lemmaRe);
+    if (lm) {
+      const mc = parseInt(lm[1], 10);
+      if (mc !== ch) continue;
+      mv1 = parseInt(lm[2], 10);
+      headPhrase = lm[4].replace(/\([^)]*\)/g, '').replace(/\*\*/g, '').trim();
+    } else {
+      const qm = t.match(quoteRe);
+      if (!qm) continue;
+      mv1 = parseInt(qm[1], 10);
+      headPhrase = qm[2].replace(/\*\*/g, '').trim();
+    }
+    if (mv1 <= 0 || mv1 > 176) continue;
+    if (!byVerse.has(mv1)) {
+      byVerse.set(mv1, headPhrase || `${ch}:${mv1}`);
+    }
+  }
+
+  const subs = [...byVerse.entries()]
+    .sort((a, b2) => a[0] - b2[0])
+    .map(([mv, headPhrase]) => {
+      const sub = [b, ch, mv, mv, fi, p1, p2, ki, headPhrase];
+      sub._isGrandVerseSub = true;
+      sub._parentEntry = e;
+      return sub;
+    });
 
   return subs.length >= 2 ? subs : null;
 }
@@ -812,11 +860,13 @@ function formatStructuredGrandText(text) {
     return `\n\n<div class="scf-passage-box">\n  <div class="scf-passage-title">📌 ${cleanTitle}</div>\n  <div class="scf-passage-body">\n\n${cleanBody}\n\n</div>\n</div>\n\n`;
   });
 
-  // 5. 검은 음영 반전 배지 헤더 (단독 행은 일체형 블록 헤더로, 인라인은 뱃지로; 반드시 앞뒤 빈 줄을 두어 뒤따르는 #### 헤딩이 본문으로 삼켜지지 않게 함)
-  res = res.replace(/^(?:\*\*)?【\s*(도표|보감|원어연구|인물연구|주요주제|신학용어|고고학|배경|지명연구|특강|풍습|과학|역사배경)\s*】([^\n]*)$/gm, (m, tag, tail) => {
-    const t = tail.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().replace(/^[-–—:]\s*/, '');
-    return t
-      ? `\n\n<div class="scf-badge-head"><span class="scf-pill-black">${tag}</span><span class="scf-badge-title">${t}</span></div>\n\n`
+  // 5. 검은 음영 반전 배지 헤더 (단독 행은 일체형 블록 헤더로, 다음 줄의 단독 볼드 소제목도 같은 행 우측에 나란히 결합; 반드시 앞뒤 빈 줄을 두어 뒤따르는 #### 헤딩이 본문으로 삼켜지지 않게 함)
+  res = res.replace(/^(?:\*\*)?【\s*(도표|보감|원어연구|인물연구|주요주제|신학용어|고고학|배경|지명연구|특강|풍습|과학|역사배경)\s*】([^\n]*)(?:\r?\n{1,2}\*\*(?!【|\d+\s*[:：])([^*\n]{1,80})\*\*[ \t]*(?=\r?\n|$))?$/gm, (m, tag, tail, nextSub) => {
+    const t = tail.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().replace(/^[-–—:,]\s*/, '');
+    const sub = nextSub ? nextSub.replace(/\s+/g, ' ').trim() : '';
+    const combined = [t, sub].filter(Boolean).join(' · ').replace(/^(\d+(?:\s*[:：]\s*\d+(?:\s*[-~,]\s*\d+)?)?)\s*·\s*/, '$1  ');
+    return combined
+      ? `\n\n<div class="scf-badge-head"><span class="scf-pill-black">${tag}</span><span class="scf-badge-title">${combined}</span></div>\n\n`
       : `\n\n<div class="scf-badge-head"><span class="scf-pill-black">${tag}</span></div>\n\n`;
   });
   res = res.replace(/(?:\*\*)?【\s*(도표|보감|원어연구|인물연구|주요주제|신학용어|고고학|배경|지명연구|특강|풍습|과학|역사배경)\s*】([^*<\n]*)(?:\*\*)?/g, (m, tag, tail) => {
@@ -832,7 +882,7 @@ function formatStructuredGrandText(text) {
   // 6. 핵심 성구 관주 2열 정렬 행 (`신 4:29  그러나 네가...`) & 강조 키워드 `〈...〉`
   if (/##\s*핵심\s*성구\s*관주/.test(res)) {
     res = res.replace(
-      /^((?:창|출|레|민|신|수|삿|룻|삼[상하]|왕[상하]|대상|대하|스|느|에|욥|시|잠|전|아|사|렘|애|겔|단|호|욜|암|옵|욘|미|나|합|습|학|슥|말|마|막|눅|요(?:일|이|삼|[123])?|행|롬|고[전후]|갈|엡|빌|골|살[전후]|딤[전후]|딛|몬|히|약|벧[전후]|유|계)\s*\d{1,3}\s*[:：]\s*\d{1,3}(?:\s*[-~,]\s*\d{1,3})?)\s+([^\n]+)$/gm,
+      /^(?:[-•*]\s+)?((?:창|출|레|민|신|수|삿|룻|삼[상하]|왕[상하]|대상|대하|스|느|에|욥|시|잠|전|아|사|렘|애|겔|단|호|욜|암|옵|욘|미|나|합|습|학|슥|말|마|막|눅|요(?:일|이|삼|[123])?|행|롬|고[전후]|갈|엡|빌|골|살[전후]|딤[전후]|딛|몬|히|약|벧[전후]|유|계)\s*\d{1,3}\s*[:：]\s*\d{1,3}(?:\s*[-~,]\s*\d{1,3})?)\s*(?:[:：]\s*)?([^\n]+)$/gm,
       (m, cit, body) => {
         const cleanCit = cit.replace(/\s*[:：]\s*/g, ':').replace(/\s+/g, ' ').trim();
         const highlighted = body.replace(/〈([^〉]+)〉/g, '<span class="scf-crossref-kw">〈$1〉</span>');
@@ -1152,19 +1202,22 @@ function setupSplitter(container, leftEl, rightEl, resizerEl, onSave, defaultPct
     if (e.cancelable) e.preventDefault();
   };
 
+  const doc = resizerEl.ownerDocument || document;
+  const win = doc.defaultView || window;
+
   const onStop = (e) => {
     if (!isDragging) return;
     isDragging = false;
     resizerEl.classList.remove('is-dragging');
-    document.body.style.cursor = '';
-    document.body.style.userSelect = '';
+    doc.body.style.cursor = '';
+    doc.body.style.userSelect = '';
 
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', onStop);
-    window.removeEventListener('pointercancel', onStop);
-    window.removeEventListener('touchmove', onMove);
-    window.removeEventListener('touchend', onStop);
-    window.removeEventListener('touchcancel', onStop);
+    win.removeEventListener('pointermove', onMove);
+    win.removeEventListener('pointerup', onStop);
+    win.removeEventListener('pointercancel', onStop);
+    win.removeEventListener('touchmove', onMove);
+    win.removeEventListener('touchend', onStop);
+    win.removeEventListener('touchcancel', onStop);
 
     const containerW = container.getBoundingClientRect().width;
     if (containerW > 0) {
@@ -1180,15 +1233,15 @@ function setupSplitter(container, leftEl, rightEl, resizerEl, onSave, defaultPct
     startX = getClientX(e);
     startW = leftEl.getBoundingClientRect().width;
     resizerEl.classList.add('is-dragging');
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
+    doc.body.style.cursor = 'col-resize';
+    doc.body.style.userSelect = 'none';
 
-    window.addEventListener('pointermove', onMove, { passive: false });
-    window.addEventListener('pointerup', onStop);
-    window.addEventListener('pointercancel', onStop);
-    window.addEventListener('touchmove', onMove, { passive: false });
-    window.addEventListener('touchend', onStop);
-    window.addEventListener('touchcancel', onStop);
+    win.addEventListener('pointermove', onMove, { passive: false });
+    win.addEventListener('pointerup', onStop);
+    win.addEventListener('pointercancel', onStop);
+    win.addEventListener('touchmove', onMove, { passive: false });
+    win.addEventListener('touchend', onStop);
+    win.addEventListener('touchcancel', onStop);
 
     if (e.cancelable) e.preventDefault();
     e.stopPropagation();
@@ -1296,7 +1349,8 @@ class CommentaryView extends ItemView {
       if (this.plugin && this.plugin._manualSearchLockUntil && Date.now() < this.plugin._manualSearchLockUntil) {
         return false; // 사용자의 수동 검색 및 선택 작업 보호!
       }
-      const activeEl = document.activeElement;
+      const doc = this.containerEl?.ownerDocument || (typeof activeDocument !== 'undefined' ? activeDocument : document);
+      const activeEl = doc.activeElement;
       if (activeEl && (activeEl === this.inputEl || (typeof activeEl.closest === 'function' && (activeEl.closest('.scf-head') || activeEl.closest('.scf-list-panel') || activeEl.closest('.scf-reader-panel'))))) {
         return false;
       }
@@ -1347,7 +1401,7 @@ class CommentaryView extends ItemView {
     // 같은 책이 이미 열려 있고 동일한 장을 보고 있을 때만 좌측 목록에서 바로 찾아 선택 (다른 장 검색이나 ±2절 윈도우 재정렬 시에는 render로 새로 고침)
     const splitEl = this.resultsEl && this.resultsEl.querySelector('.scf-split-container');
     const hasVerseWindow = !!(this.resultsEl && this.resultsEl.querySelector('.scf-list-expand-btn, .scf-list-verse-wrap'));
-    if (splitEl && this._selectItem && !hasVerseWindow && this.current && this.current.b === r.b && this.current.ch === r.ch && !this._showAllChapters) {
+    if (splitEl && this._selectItem && !hasVerseWindow && !this._pendingRestoreCardKey && this.current && this.current.b === r.b && this.current.ch === r.ch && !this._showAllChapters) {
       const bookEntries = (this.plugin.bookLookup ? this.plugin.bookLookup.get(r.b) : null) || (idx.entries.filter(e => e[0] === r.b));
       const target = findBestEntry(bookEntries, r, idx);
       if (target) {
@@ -1374,7 +1428,8 @@ class CommentaryView extends ItemView {
     }
 
     // 완전히 새로운 책이거나 화면이 아직 없는 경우
-    this.lastSelectedKey = null;
+    this.lastSelectedKey = this._pendingRestoreCardKey || null;
+    this._pendingRestoreCardKey = null;
     this.current = r;
     this.render(r);
     return true;
@@ -1405,8 +1460,8 @@ class CommentaryView extends ItemView {
       return;
     }
 
-    // 사용자가 찾고자 한 장절(r)과 가장 잘 맞는 항목을 점수제로 스마트 탐색
-    const defaultTarget = findBestEntry(bookEntries, r, idx);
+    // 사용자가 찾고자 한 장절(r)과 가장 잘 맞는 항목을 사용자 정렬 순서(sourceOrder) 기준으로 탐색
+    const defaultTarget = findBestEntry(bookEntries, r, idx, this.plugin.settings.sourceOrder);
 
     // 해당 책/장 텍스트 데이터 비동기 로드 (장 단위 분할 파일 우선 + PC 통파일 fallback + 원격 온디맨드 자동 받기)
     let bookData = null;
@@ -1550,7 +1605,18 @@ class CommentaryView extends ItemView {
       }
     }, { passive: true });
 
-    const srcIds = Object.keys(idx.sources);
+    const rawSrcIds = Object.keys(idx.sources);
+    const savedOrder = Array.isArray(this.plugin.settings.sourceOrder) ? this.plugin.settings.sourceOrder : [];
+    const srcIds = [
+      ...savedOrder.filter(id => rawSrcIds.includes(id)),
+      ...rawSrcIds.filter(id => !savedOrder.includes(id)),
+    ];
+    let draggedGroup = null;
+    const clearDropMarks = () => {
+      listPanel.querySelectorAll('.scf-src-group').forEach(g => {
+        g.classList.remove('drag-over-top', 'drag-over-bottom');
+      });
+    };
     for (const sid of srcIds) {
       let allHits = bookEntries.filter((e) => idx.files[e[4]][0] === sid);
       if (!allHits.length) continue;
@@ -1569,19 +1635,73 @@ class CommentaryView extends ItemView {
             else expandedHits.push(chEntry);
           }
           allHits = expandedHits;
+        } else if (sid === 'oxford') {
+          const expandedHits = [];
+          for (const chEntry of chHits) {
+            const subVerses = extractOxfordVerseEntries(chEntry, bookData, idx);
+            if (subVerses) expandedHits.push(...subVerses);
+            else expandedHits.push(chEntry);
+          }
+          allHits = expandedHits;
         } else {
           allHits = chHits;
         }
       }
 
       const group = listPanel.createDiv({ cls: 'scf-src-group' });
+      group.dataset.sid = sid;
       const summary = group.createDiv({ cls: 'scf-src-summary' });
+      summary.draggable = true;
+      summary.title = '클릭하여 접기/펼치기 · 드래그하여 주석 순서 변경';
+      summary.addEventListener('dragstart', (ev) => {
+        draggedGroup = group;
+        group.classList.add('is-dragging');
+        if (ev.dataTransfer) {
+          ev.dataTransfer.effectAllowed = 'move';
+          ev.dataTransfer.setData('text/plain', sid);
+        }
+      });
+      summary.addEventListener('dragend', () => {
+        group.classList.remove('is-dragging');
+        draggedGroup = null;
+        clearDropMarks();
+      });
+      group.addEventListener('dragover', (ev) => {
+        if (!draggedGroup || draggedGroup === group) return;
+        ev.preventDefault();
+        if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+        const rect = group.getBoundingClientRect();
+        const isTop = ev.clientY < rect.top + rect.height / 2;
+        clearDropMarks();
+        group.classList.add(isTop ? 'drag-over-top' : 'drag-over-bottom');
+      });
+      group.addEventListener('dragleave', () => {
+        group.classList.remove('drag-over-top', 'drag-over-bottom');
+      });
+      group.addEventListener('drop', async (ev) => {
+        if (!draggedGroup || draggedGroup === group) return;
+        ev.preventDefault();
+        const rect = group.getBoundingClientRect();
+        const isTop = ev.clientY < rect.top + rect.height / 2;
+        clearDropMarks();
+        if (isTop) {
+          listPanel.insertBefore(draggedGroup, group);
+        } else {
+          listPanel.insertBefore(draggedGroup, group.nextSibling);
+        }
+        const visibleOrder = [...listPanel.querySelectorAll('.scf-src-group')].map(el => el.dataset.sid).filter(Boolean);
+        const prevOrder = Array.isArray(this.plugin.settings.sourceOrder) ? this.plugin.settings.sourceOrder : [];
+        const allIds = [...new Set([...prevOrder, ...Object.keys(idx.sources)])];
+        const hiddenIds = allIds.filter(id => !visibleOrder.includes(id));
+        this.plugin.settings.sourceOrder = [...visibleOrder, ...hiddenIds];
+        await this.plugin.saveSettings();
+      });
       const srcName = idx.sources[sid].name;
       const count = allHits.length;
-      summary.setText(`▼ ${srcName} (${count})`);
 
       const itemsBox = group.createDiv({ cls: 'scf-src-items' });
-      let isGroupOpen = true;
+      const isFirstGroup = groupControls.length === 0;
+      let isGroupOpen = isFirstGroup;
       const setOpen = (open) => {
         isGroupOpen = !!open;
         itemsBox.style.display = isGroupOpen ? 'flex' : 'none';
@@ -1589,6 +1709,7 @@ class CommentaryView extends ItemView {
       };
       group._setOpen = setOpen;
       groupControls.push({ isOpen: () => isGroupOpen, setOpen });
+      setOpen(isFirstGroup);
       summary.addEventListener('click', (ev) => {
         ev.stopPropagation();
         setOpen(!isGroupOpen);
@@ -1718,7 +1839,8 @@ class CommentaryView extends ItemView {
               const prevV = formatEntryLabel(verseBlock[winStart - 1], idx, this.plugin, false);
               const topMoreBtn = verseWrap.createEl('button', {
                 cls: 'scf-list-expand-btn',
-                text: `⋯ 이전 ${winStart}개 펼치기 (${firstV} ~ ${prevV})`,
+                text: '▲',
+                attr: { title: `이전 ${winStart}개 펼치기 (${firstV} ~ ${prevV})` },
                 type: 'button'
               });
               topMoreBtn.onclick = (ev) => {
@@ -1736,7 +1858,8 @@ class CommentaryView extends ItemView {
               const lastV = formatEntryLabel(verseBlock[verseBlock.length - 1], idx, this.plugin, false);
               const botMoreBtn = verseWrap.createEl('button', {
                 cls: 'scf-list-expand-btn',
-                text: `⋯ 이후 ${afterCount}개 펼치기 (${nextV} ~ ${lastV})`,
+                text: '▼',
+                attr: { title: `이후 ${afterCount}개 펼치기 (${nextV} ~ ${lastV})` },
                 type: 'button'
               });
               botMoreBtn.onclick = (ev) => {
@@ -1784,13 +1907,33 @@ class CommentaryView extends ItemView {
     }
 
     // 타겟 항목 결정 (이전에 클릭한 카드 > 현재 검색 장절 최적 매칭 항목 > 첫 번째 항목)
-    let targetEntry = defaultTarget || firstEntry;
+    let targetEntry = firstEntry || defaultTarget;
     let targetEl = null;
     if (this.lastSelectedKey) {
       const matchRow = listPanel.querySelector(`.scf-list-item[data-card-key="${this.lastSelectedKey}"]`);
       if (matchRow && matchRow._entry) {
         targetEntry = matchRow._entry;
         targetEl = matchRow;
+      }
+    }
+    if (!targetEl) {
+      const firstGroup = listPanel.querySelector('.scf-src-group');
+      if (firstGroup) {
+        const rows = [...firstGroup.querySelectorAll('.scf-list-item')].filter(el => el._entry);
+        if (r && r.v1 > 0) {
+          const exactRow = rows.find(el => {
+            const [, ec, ev1, ev2] = el._entry;
+            return ec === r.ch && ev1 > 0 && ev1 <= r.v2 && ev2 >= r.v1;
+          });
+          if (exactRow) {
+            targetEl = exactRow;
+            targetEntry = exactRow._entry;
+          }
+        }
+        if (!targetEl && rows.length > 0) {
+          targetEl = rows[0];
+          targetEntry = rows[0]._entry;
+        }
       }
     }
     if (!targetEl && targetEntry) {
@@ -1885,10 +2028,10 @@ class CommentaryView extends ItemView {
         if (prev) {
           this._pendingRestoreScrollTop = typeof prev.scrollTop === 'number' ? prev.scrollTop : null;
           if (prev.ref && (prev.ref.b !== this.current?.b || prev.ref.ch !== this.current?.ch)) {
-            if (prev.entry) this.lastSelectedKey = getEntryDomKey(prev.entry);
+            if (prev.entry) this._pendingRestoreCardKey = getEntryDomKey(prev.entry);
             this.search(refLabel(prev.ref, this.plugin));
-          } else if (prev.entry) {
-            selectItem(prev.entry);
+          } else if (prev.entry && this._selectItem) {
+            this._selectItem(prev.entry);
           }
         }
       };
@@ -3338,8 +3481,20 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
 
   injectButtonsIntoBibleFinder() {
     try {
+      const docs = new Set([document]);
+      this.app.workspace.iterateAllLeaves((leaf) => {
+        const d = leaf?.view?.containerEl?.ownerDocument;
+        if (d) docs.add(d);
+      });
+
+      const compRows = [];
+      const strongControls = [];
+      for (const doc of docs) {
+        compRows.push(...doc.querySelectorAll('.bible-compare-row2'));
+        strongControls.push(...doc.querySelectorAll('.strong-bible-controls-row > div:first-child'));
+      }
+
       // 1. 역본 비교 화면 주입
-      const compRows = document.querySelectorAll('.bible-compare-row2');
       compRows.forEach((row) => {
         let grp = row.querySelector('.scf-injected-group');
         if (!grp) {
@@ -3393,7 +3548,6 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
       });
 
       // 2. 스트롱 원어 성경 화면 주입
-      const strongControls = document.querySelectorAll('.strong-bible-controls-row > div:first-child');
       strongControls.forEach((leftBtns) => {
         if (!leftBtns.querySelector('.scf-injected-group')) {
           const grp = leftBtns.createDiv({ cls: 'scf-injected-group' });
@@ -3467,7 +3621,8 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
     if (!this.settings.autoFollowEditor && !this.settings.dictAutoFollowEditor) return;
     if (this._manualSearchLockUntil && Date.now() < this._manualSearchLockUntil) return;
     try {
-      const activeEl = document.activeElement;
+      const doc = typeof activeDocument !== 'undefined' ? activeDocument : document;
+      const activeEl = doc.activeElement;
       if (activeEl && !explicitLine) {
         const tag = activeEl.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -3563,8 +3718,9 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
       this._activePopoverTimer = null;
     }
     if (this._activePopoverOutsideListener) {
-      document.removeEventListener('pointerdown', this._activePopoverOutsideListener);
+      (this._activePopoverDoc || document).removeEventListener('pointerdown', this._activePopoverOutsideListener);
       this._activePopoverOutsideListener = null;
+      this._activePopoverDoc = null;
     }
     if (this._activePopover) {
       this._activePopover.remove();
@@ -3597,7 +3753,10 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
       }
     }
 
-    const popover = document.createElement('div');
+    const doc = targetEl?.ownerDocument || (typeof activeDocument !== 'undefined' ? activeDocument : document);
+    const win = doc.defaultView || (typeof activeWindow !== 'undefined' ? activeWindow : window);
+
+    const popover = doc.createElement('div');
     popover.className = 'scf-verse-popover';
 
     const popHead = popover.createDiv({ cls: 'scf-verse-pop-head' });
@@ -3632,8 +3791,9 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
       popBody.createDiv({ cls: 'scf-verse-pop-empty', text: '해당 구절의 성경 본문을 찾을 수 없습니다.' });
     }
 
-    document.body.appendChild(popover);
+    doc.body.appendChild(popover);
     this._activePopover = popover;
+    this._activePopoverDoc = doc;
 
     const rect = targetEl.getBoundingClientRect();
     const popRect = popover.getBoundingClientRect();
@@ -3641,12 +3801,12 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
     let top = rect.bottom + 6;
     let left = rect.left;
 
-    if (left + popRect.width > window.innerWidth - 16) {
-      left = window.innerWidth - popRect.width - 16;
+    if (left + popRect.width > win.innerWidth - 16) {
+      left = win.innerWidth - popRect.width - 16;
     }
     if (left < 16) left = 16;
 
-    if (top + popRect.height > window.innerHeight - 16) {
+    if (top + popRect.height > win.innerHeight - 16) {
       top = Math.max(16, rect.top - popRect.height - 6);
     }
 
@@ -3662,7 +3822,7 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
     this._activePopoverTimer = setTimeout(() => {
       this._activePopoverTimer = null;
       if (this._activePopover === popover) {
-        document.addEventListener('pointerdown', outsideClickListener);
+        doc.addEventListener('pointerdown', outsideClickListener);
       }
     }, 10);
   }

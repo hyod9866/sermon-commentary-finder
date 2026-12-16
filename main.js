@@ -4140,7 +4140,7 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
       for (const f of files) {
         if (!f || !f.path || !f.sha256) continue;
         if (hashes[f.path] === f.sha256) {
-          if (await adapter.exists(f.path)) continue;
+          continue; // 이미 받은 이력이 있는 동일 버전 파일은 사용자가 삭제·이름변경·이동해도 다시 생성하지 않음
         } else {
           try {
             const st = await adapter.stat(f.path);

@@ -237,7 +237,7 @@ function parseMultiRef(input) {
     .replace(/(\d+)\s*[:：]\s*(\d+)\s+(\d+)/g, '$1:$2$3')
     .replace(/(\d+)\s+(\d+)/g, '$1$2');
 
-  const m = clean.match(/^([1-3]?\s*[가-힣]{1,8}(?:\s*[1-3]서)?)\s*(\d{1,3})\s*[:：장편.]\s*(\d{1,3})?(?:\s*[-~–_＿]\s*(\d{1,3}))?(.*)$/);
+  const m = clean.match(/^([1-3]?\s*[가-힣]{1,8}(?:\s*[1-3]서)?)\s*(\d{1,3})\s*[:：장편.]\s*(\d{1,3})?(?:\s*[-~–_＿]\s*(\d{1,3})(?:\s*[:：]\s*(\d{1,3}))?)?(.*)$/);
   if (!m) {
     const single = parseRef(clean);
     if (!single) return null;
@@ -264,23 +264,40 @@ function parseMultiRef(input) {
 
   let currentCh = parseInt(m[2], 10);
   let v1 = m[3] ? parseInt(m[3], 10) : 0;
-  let v2 = m[4] ? parseInt(m[4], 10) : v1;
-  if (v2 < v1) v2 = v1;
-  const segments = [{ ch: currentCh, v1, v2 }];
+  const endNum1 = m[4] ? parseInt(m[4], 10) : 0;
+  const endNum2 = m[5] ? parseInt(m[5], 10) : 0;
+  const segments = [];
+  if (endNum2 > 0 && endNum1 > currentCh) {
+    segments.push({ ch: currentCh, v1, v2: 176 });
+    currentCh = endNum1;
+    segments.push({ ch: currentCh, v1: 1, v2: endNum2 });
+  } else {
+    let v2 = endNum1 || v1;
+    if (v2 < v1) v2 = v1;
+    segments.push({ ch: currentCh, v1, v2 });
+  }
 
-  const rest = m[5];
+  const rest = m[6];
   if (rest) {
-    const parts = rest.split(/\s*,\s*/);
+    const parts = rest.split(/\s*[,;]\s*/);
     for (const part of parts) {
       const p = part.trim();
       if (!p) continue;
-      const chVMatch = p.match(/^(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~–_＿]\s*(\d{1,3}))?/);
+      const chVMatch = p.match(/^(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~–_＿]\s*(\d{1,3})(?:\s*[:：]\s*(\d{1,3}))?)?/);
       if (chVMatch) {
         currentCh = parseInt(chVMatch[1], 10);
         const pv1 = parseInt(chVMatch[2], 10);
-        let pv2 = chVMatch[3] ? parseInt(chVMatch[3], 10) : pv1;
-        if (pv2 < pv1) pv2 = pv1;
-        segments.push({ ch: currentCh, v1: pv1, v2: pv2 });
+        const pe1 = chVMatch[3] ? parseInt(chVMatch[3], 10) : 0;
+        const pe2 = chVMatch[4] ? parseInt(chVMatch[4], 10) : 0;
+        if (pe2 > 0 && pe1 > currentCh) {
+          segments.push({ ch: currentCh, v1: pv1, v2: 176 });
+          currentCh = pe1;
+          segments.push({ ch: currentCh, v1: 1, v2: pe2 });
+        } else {
+          let pv2 = pe1 || pv1;
+          if (pv2 < pv1) pv2 = pv1;
+          segments.push({ ch: currentCh, v1: pv1, v2: pv2 });
+        }
       } else {
         const vMatch = p.match(/^(\d{1,3})(?:\s*[-~–_＿]\s*(\d{1,3}))?/);
         if (vMatch) {
@@ -618,8 +635,8 @@ function linkifyVerseRefsInDOM(targetContainer, plugin, ctxBook = 0, ctxCh = 0) 
     return list;
   };
 
-  // Pass 1: 책 이름 + 장:절 표기 (예: 창세기 1:16, 시편 19:1, 히브리서 5:4, 사도행전 20장 7절, 행 18:1_4)
-  const explicitRe = /([1-3]?\s*[가-힣]{1,8}(?:\s*[1-3]서)?\s*\d{1,3}\s*[:：장편.]\s*\d{1,3}(?:\s*[-~–_＿]\s*\d{1,3})?(?:\s*,\s*(?:\d{1,3}\s*[:：]\s*)?\d{1,3}(?:\s*[-~–_＿]\s*\d{1,3})?)*(?:\s*절)?)/g;
+  // Pass 1: 책 이름 + 장:절 표기 (예: 창세기 1:16, 시 29:16; 44:10, 롬 3:21-4:25, 사도행전 20장 7절)
+  const explicitRe = /([1-3]?\s*[가-힣]{1,8}(?:\s*[1-3]서)?\s*\d{1,3}\s*[:：장편.]\s*\d{1,3}(?:\s*[-~–_＿]\s*\d{1,3}(?:\s*[:：]\s*\d{1,3})?)?(?:\s*[,;]\s*(?:\d{1,3}\s*[:：]\s*)?\d{1,3}(?:\s*[-~–_＿]\s*\d{1,3}(?:\s*[:：]\s*\d{1,3})?)?)*(?:\s*절)?)/g;
   for (const tNode of collectTextNodes()) {
     const text = tNode.nodeValue;
     explicitRe.lastIndex = 0;
@@ -660,10 +677,10 @@ function linkifyVerseRefsInDOM(targetContainer, plugin, ctxBook = 0, ctxCh = 0) 
     }
   }
 
-  // Pass 2: 현재 장 문맥 내 괄호 절 표기 (예: (1절), (7-10절))
+  // Pass 2: 현재 장 문맥 내 절 표기 (예: (1절), (7-10절), 및 본문 내 1절, 1-3절)
   if (ctxBook > 0 && ctxCh > 0 && BOOK_SHORT[ctxBook]) {
     const shortBk = BOOK_SHORT[ctxBook];
-    const relRe = /\((\d{1,3}(?:\s*[-~–_＿]\s*\d{1,3})?\s*절)\)/g;
+    const relRe = /(?:\((\d{1,3}(?:\s*[-~–_＿]\s*\d{1,3})?\s*절)\)|(?<![가-힣A-Za-z0-9:(])(\d{1,3}(?:\s*[-~–_＿]\s*\d{1,3})?\s*절))/g;
     for (const tNode of collectTextNodes()) {
       const text = tNode.nodeValue;
       relRe.lastIndex = 0;
@@ -673,7 +690,8 @@ function linkifyVerseRefsInDOM(targetContainer, plugin, ctxBook = 0, ctxCh = 0) 
       let changed = false;
 
       while ((m = relRe.exec(text)) !== null) {
-        const inner = m[1];
+        const isParen = !!m[1];
+        const inner = m[1] || m[2];
         const vRange = inner.replace(/\s*절$/, '').replace(/\s+/g, '').replace(/[_＿]/g, '-');
         const v1 = parseInt(vRange.split(/[-~–]/)[0], 10);
         if (!v1 || v1 < 1 || v1 > 176) continue;
@@ -682,7 +700,7 @@ function linkifyVerseRefsInDOM(targetContainer, plugin, ctxBook = 0, ctxCh = 0) 
         if (m.index > lastIdx) {
           frag.appendChild(document.createTextNode(text.slice(lastIdx, m.index)));
         }
-        frag.appendChild(document.createTextNode('('));
+        if (isParen) frag.appendChild(document.createTextNode('('));
         const link = document.createElement('span');
         link.className = 'scf-dict-verse-link';
         link.textContent = inner;
@@ -692,7 +710,7 @@ function linkifyVerseRefsInDOM(targetContainer, plugin, ctxBook = 0, ctxCh = 0) 
           await plugin.showVersePopover(targetRef, link);
         };
         frag.appendChild(link);
-        frag.appendChild(document.createTextNode(')'));
+        if (isParen) frag.appendChild(document.createTextNode(')'));
         lastIdx = m.index + m[0].length;
         changed = true;
       }
@@ -711,7 +729,7 @@ function linkifyVerseRefsInDOM(targetContainer, plugin, ctxBook = 0, ctxCh = 0) 
     const shortBk = BOOK_SHORT[ctxBook];
     const maxCh = MAX_CHAPTERS[ctxBook] || 150;
     // 괄호 안이나 공백/줄바꿈/구두점 뒤에서 시작하는 "장:절" 패턴 (앞에 한글 성경책명이 오지 않는 경우만, Pass 1에서 이미 처리된 노드는 collectTextNodes에서 자동 제외됨)
-    const bareChVerseRe = /(?<![가-힣A-Za-z0-9:])(\d{1,3}\s*[:：]\s*\d{1,3}(?:\s*[-~–_＿]\s*\d{1,3})?(?:\s*,\s*(?:\d{1,3}\s*[:：]\s*)?\d{1,3}(?:\s*[-~–_＿]\s*\d{1,3})?)*(?:\s*절)?)(?![:\d])/g;
+    const bareChVerseRe = /(?<![가-힣A-Za-z0-9:])(\d{1,3}\s*[:：]\s*\d{1,3}(?:\s*[-~–_＿]\s*\d{1,3}(?:\s*[:：]\s*\d{1,3})?)?(?:\s*[,;]\s*(?:\d{1,3}\s*[:：]\s*)?\d{1,3}(?:\s*[-~–_＿]\s*\d{1,3}(?:\s*[:：]\s*\d{1,3})?)?)*(?:\s*절)?)(?![:\d])/g;
     for (const tNode of collectTextNodes()) {
       const text = tNode.nodeValue;
       bareChVerseRe.lastIndex = 0;

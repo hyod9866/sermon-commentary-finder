@@ -1594,7 +1594,7 @@ class CommentaryView extends ItemView {
       try {
         const file = idx.files[e[4]];
         const sid = file ? file[0] : null;
-        const sourceHits = sid ? bookEntries.filter((be) => idx.files[be[4]][0] === sid).sort((a, b) => a[5] - b[5] || a[6] - b[6] || a[1] - b[1] || a[2] - b[2]) : null;
+        const sourceHits = sid ? bookEntries.filter((be) => idx.files[be[4]][0] === sid).sort((a, b) => a[1] - b[1] || a[4] - b[4] || a[5] - b[5] || a[6] - b[6] || a[2] - b[2]) : null;
         let entryData = bookData;
         if (!entryData || (entryData._isChapterOnly && entryData.ch !== e[1])) {
           entryData = await this.plugin.loadChapterData(e[0], e[1]);
@@ -4523,6 +4523,9 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
         }
         if (fallbackData) {
           this._mergeBookFields(merged, fallbackData, false);
+        }
+        if (localChData && localChData !== fallbackData) {
+          this._mergeBookFields(merged, localChData, false);
         }
       }
 

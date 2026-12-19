@@ -4544,25 +4544,35 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
     }
 
     // 1. 로컬 장 캐시 파일 확인 (최신 해시와 일치하거나 매니페스트 없을 때)
-    if (!isStale) {
-      try {
-        if (await this.app.vault.adapter.exists(localChapterPath)) {
-          const raw = await this.app.vault.adapter.read(localChapterPath);
-          const data = JSON.parse(raw);
-          if (data) data._isChapterOnly = true;
-          this._setChapterCache(cacheKey, data);
-          return data;
-        }
-      } catch (e) {
-        console.warn('[주석 찾기] 로컬 장 파일 읽기 실패', localChapterPath, e);
+    let localChFallback = null;
+    try {
+      if (await this.app.vault.adapter.exists(localChapterPath)) {
+        localChFallback = JSON.parse(await this.app.vault.adapter.read(localChapterPath));
       }
+    } catch (e) {
+      if (!isStale) console.warn('[주석 찾기] 로컬 장 파일 읽기 실패', localChapterPath, e);
     }
 
-    // 2. PC 데스크톱은 로컬 또는 외부(KHG 밖) 전체 권 JSON(b{NN}.json)을 우선 사용
+    if (!isStale && localChFallback) {
+      localChFallback._isChapterOnly = true;
+      this._setChapterCache(cacheKey, localChFallback);
+      return localChFallback;
+    }
+
+    // 2. PC 데스크톱은 로컬 또는 외부(KHG 밖) 전체 권 JSON(b{NN}.json)과 로컬 장 캐시(옥스퍼드 등)를 함께 병합 사용
     if (!isMobile) {
       try {
         const legacyData = await this.loadBookData(b);
-        if (legacyData) return legacyData;
+        if (legacyData) {
+          if (localChFallback) {
+            const mergedDesktop = { b, name: legacyData.name || localChFallback.name || '', ch: chNum, pages: {}, corrected: {}, _isChapterOnly: true };
+            this._mergeBookFields(mergedDesktop, legacyData, false);
+            this._mergeBookFields(mergedDesktop, localChFallback, false);
+            this._setChapterCache(cacheKey, mergedDesktop);
+            return mergedDesktop;
+          }
+          return legacyData;
+        }
       } catch (e) {
         // 무시 후 원격 온디맨드 다운로드 시도
       }

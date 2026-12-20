@@ -3278,10 +3278,14 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
     if (!this.settings.chapterHashes) this.settings.chapterHashes = {};
     if (!this.settings.installedPacks) this.settings.installedPacks = {};
     if (!this.settings.studyNotesHashes) this.settings.studyNotesHashes = {};
-    await this.loadLocalManifest();
-    await this.loadLocalPacksManifest();
-    await this.loadIndex();
-    this.syncRemoteManifestSilent();
+    this.app.workspace.onLayoutReady(async () => {
+      try {
+        await this.loadLocalManifest();
+        await this.loadLocalPacksManifest();
+        await this.loadIndex();
+        this.syncRemoteManifestSilent();
+      } catch (e) {}
+    });
     if (this.settings.autoSyncStudyNotes !== false) {
       setTimeout(() => { this.syncStudyNotesFromGitHub(true).catch(() => {}); }, 4500);
     }
@@ -4929,6 +4933,18 @@ ${ocrText}`;
   }
 
   async loadIndex() {
+    if (this._loadingIndexPromise) return this._loadingIndexPromise;
+    this._loadingIndexPromise = (async () => {
+      try {
+        return await this._loadIndexInternal();
+      } finally {
+        this._loadingIndexPromise = null;
+      }
+    })();
+    return this._loadingIndexPromise;
+  }
+
+  async _loadIndexInternal() {
     const path = `${this.manifest.dir}/${INDEX_FILE}`;
     try {
       if (await this.app.vault.adapter.exists(path)) {

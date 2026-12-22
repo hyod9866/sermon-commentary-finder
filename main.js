@@ -1755,9 +1755,9 @@ class CommentaryView extends ItemView {
           row.classList.add('is-active');
         }
 
-        // 오직 장절(골 3:5-11 등)만 표시하고 우측에 주석 구분 배지 배치 (단, 반복적인 '강해주석' 배지는 생략)
+        // 오직 장절(골 3:5-11 등)만 표시하고 우측에 주석 구분 배지 배치 (단, 반복적인 '강해주석'·'원어대전' 배지는 생략)
         row.createSpan({ cls: 'scf-list-ref', text: refText });
-        if (kind && kind !== '강해주석' && !refText.includes(kind)) {
+        if (kind && kind !== '강해주석' && kind !== '원어대전' && !refText.includes(kind)) {
           row.createSpan({ cls: 'scf-list-kind scf-kind-' + kind.replace(/[\s&/]/g, ''), text: kind });
         }
 

@@ -894,10 +894,11 @@
 }
 
 .scf-src-summary {
-  font-size: 11.5px;
+  font-family: "Pretendard", sans-serif;
+  font-size: 13.5px;
   font-weight: 700;
   color: var(--text-accent);
-  padding: 6px 8px;
+  padding: 8px 10px;
   cursor: pointer;
   background: var(--background-secondary);
   user-select: none;

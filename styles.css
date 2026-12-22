@@ -1882,13 +1882,13 @@ button.scf-list-item,
 /* 한자(CJK Unified Ideographs) 전용 명조체 강제 매핑 (고딕 폴백 방지) */
 @font-face {
   font-family: "SCF-Hanja-Myeongjo";
-  src: local("Noto Serif CJK KR"), local("Source Han Serif K"), local("KoPubWorldBatang"), local("Batang"), local("함초롬바탕"), local("PMingLiU"), local("SimSun");
+  src: local("Batang"), local("바탕"), local("HCR Batang"), local("함초롬바탕"), local("AppleMyungjo"), local("Hiragino Mincho ProN"), local("Songti SC"), local("Noto Serif CJK KR"), local("PMingLiU"), local("SimSun");
   unicode-range: U+4E00-9FFF, U+F900-FAFF, U+3400-4DBF;
 }
 
 .scf-view {
   --scf-serif: "SCF-Hanja-Myeongjo", "KoPubWorldBatang", "Noto Serif KR", "RIDIBatang", "Nanum Myeongjo", "Batang", "PMingLiU", Georgia, serif;
-  --scf-gothic: "Pretendard", "Freesentation", "Noto Sans KR", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --scf-gothic: "SCF-Hanja-Myeongjo", "Pretendard", "Freesentation", "Noto Sans KR", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --scf-h1-color: #0f172a;
   --scf-h2-color: #1e3a8a;
   --scf-h2-bg: #eff6ff;

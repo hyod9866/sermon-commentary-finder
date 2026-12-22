@@ -1512,6 +1512,11 @@ class CommentaryView extends ItemView {
 
     // 전체 레이아웃: 좌측 목록 패널 + 드래그 리사이저 바(Splitter) + 우측 본문 뷰어
     const split = el.createDiv({ cls: 'scf-split-container' });
+    const isSidebarCollapsed = this.plugin.settings.sidebarCollapsed !== undefined
+      ? !!this.plugin.settings.sidebarCollapsed
+      : !!Platform.isMobile;
+    if (isSidebarCollapsed) split.addClass('is-sidebar-collapsed');
+    this._splitEl = split;
     const listPanel = split.createDiv({ cls: 'scf-list-panel' });
     const resizer = split.createDiv({ cls: 'scf-splitter' });
     resizer.createDiv({ cls: 'scf-splitter-grip' });
@@ -2034,6 +2039,25 @@ class CommentaryView extends ItemView {
 
     // 3. 툴바
     const toolbar = header.createDiv({ cls: 'scf-reader-toolbar' });
+
+    // 사이드바 목록 접기/펼치기 토글 버튼 (아이패드·갤럭시탭·PC 공용)
+    if (this._splitEl) {
+      const collapsedNow = this._splitEl.classList.contains('is-sidebar-collapsed');
+      const sidebarToggleBtn = toolbar.createEl('button', {
+        cls: 'scf-mini-btn scf-sidebar-toggle-btn',
+        text: collapsedNow ? '☰ 목록' : '◀ 목록 숨기기',
+        title: collapsedNow ? '주석 목록 사이드바 열기' : '주석 목록 사이드바 숨기기'
+      });
+      sidebarToggleBtn.onclick = (evt) => {
+        if (evt) evt.stopPropagation();
+        const nextCollapsed = !this._splitEl.classList.contains('is-sidebar-collapsed');
+        this._splitEl.classList.toggle('is-sidebar-collapsed', nextCollapsed);
+        sidebarToggleBtn.setText(nextCollapsed ? '☰ 목록' : '◀ 목록 숨기기');
+        sidebarToggleBtn.title = nextCollapsed ? '주석 목록 사이드바 열기' : '주석 목록 사이드바 숨기기';
+        this.plugin.settings.sidebarCollapsed = nextCollapsed;
+        this.plugin.saveSettings();
+      };
+    }
 
     // 돌아가기 버튼 (상호참조 링크 이동 후 이전 주석으로 복귀)
     if (this._navHistory && this._navHistory.length > 0) {

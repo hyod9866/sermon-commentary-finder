@@ -638,6 +638,11 @@
 }
 
 /* 좌측 주석 색인 목록 패널 - 자체 독립 스크롤 완벽 보장 */
+.scf-split-container.is-sidebar-collapsed .scf-list-panel,
+.scf-split-container.is-sidebar-collapsed .scf-splitter {
+  display: none !important;
+}
+
 .scf-list-panel {
   flex: 0 0 30%;
   width: 30%;
@@ -1213,7 +1218,12 @@ button.scf-list-item,
   .scf-split-container {
     flex-direction: column !important;
   }
-  .scf-list-panel {
+  .scf-split-container.is-sidebar-collapsed .scf-list-panel,
+.scf-split-container.is-sidebar-collapsed .scf-splitter {
+  display: none !important;
+}
+
+.scf-list-panel {
     width: 100% !important;
     max-width: 100% !important;
     min-width: 100% !important;

@@ -495,6 +495,7 @@ function extractGrandVerseEntries(e, bookData, idx) {
     subs.push(sub);
   }
 
+  subs.sort((a, b2) => a[2] - b2[2] || a[3] - b2[3]);
   return subs.length >= 2 ? subs : null;
 }
 
@@ -544,6 +545,7 @@ function extractOxfordVerseEntries(e, bookData, idx) {
       return sub;
     });
 
+  subs.sort((a, b2) => a[2] - b2[2] || a[3] - b2[3]);
   return subs.length >= 2 ? subs : null;
 }
 

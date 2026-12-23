@@ -462,11 +462,11 @@ function extractGrandVerseEntries(e, bookData, idx) {
   const subs = [];
   const lines = rawText.replace(/\r\n/g, '\n').split('\n');
   const verseHeadRes = [
-    /^\*\*\s*[•●]?\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~]\s*(\d{1,3}))?(?:\s+([^*]+?))?\*\*/,
-    /^<div\s+class=["']scf-verse-head["']>\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~]\s*(\d{1,3}))?(?:\s+([^<]+?))?\s*<\/div>/i,
-    /^####\s*[•●]?\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~]\s*(\d{1,3}))?(?:\s*[—\-–]?\s*\*\*([^*]+)\*\*)?/,
-    /^[•●]?\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~]\s*(\d{1,3}))?\s+([가-힣A-Za-z‘"'(\[][^\n]{1,80}?[.·?!…:])/,
-    /^[•●]?\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~]\s*(\d{1,3}))?\s+([가-힣A-Za-z‘"'(\[][^\n]{1,45})$/,
+    /^\*\*\s*[•●]?\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~,]\s*(\d{1,3}))*(?:\s+([^*]+?))?\*\*/,
+    /^<div\s+class=["']scf-verse-head["']>\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~,]\s*(\d{1,3}))*(?:\s+([^<]+?))?\s*<\/div>/i,
+    /^####\s*[•●]?\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~,]\s*(\d{1,3}))*(?:\s*[—\-–]?\s*\*\*([^*]+)\*\*)?/,
+    /^[•●]?\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~,]\s*(\d{1,3}))*\s+([가-힣A-Za-z‘"'(\[][^\n]{1,80}?[.·?!…:])/,
+    /^[•●]?\s*(\d{1,3})\s*[:：]\s*(\d{1,3})(?:\s*[-~,]\s*(\d{1,3}))*\s+([가-힣A-Za-z‘"'(\[][^\n]{1,45})$/,
   ];
 
   for (const rawLine of lines) {
@@ -924,13 +924,13 @@ function formatStructuredGrandText(text) {
     });
   }
 
-  // 8. 강해주석 절 시작 고딕 볼드 표제 (**18:1 바울이 아덴을 떠나.** / **• 18:25 일찍 주의 도를…가르치나.**)
-  res = res.replace(/(?:^|\n)\*\*\s*[•●]?\s*(\d{1,3}\s*[:：]\s*\d{1,3}(?:\s*[-~]\s*\d{1,3})?\s+[^\s*][^*\n]*?)\*\*[ \t]*/g, (m, heading) => {
+  // 8. 강해주석 절 시작 고딕 볼드 표제 (**18:1 바울이 아덴을 떠나.** / **• 18:25 일찍 주의 도를…가르치나.** / **19:4, 5 ...**)
+  res = res.replace(/(?:^|\n)\*\*\s*[•●]?\s*(\d{1,3}\s*[:：]\s*\d{1,3}(?:\s*[-~,]\s*\d{1,3})*\s+[^\s*][^*\n]*?)\*\*[ \t]*/g, (m, heading) => {
     const cleanH = heading.replace(/\s*[:：]\s*/g, ':').trim();
     return `\n\n<div class="scf-verse-head">${cleanH}</div>\n\n`;
   });
   if (/##\s*강해\s*주석/.test(res)) {
-    res = res.replace(/^[•●]?\s*(\d{1,3}\s*[:：]\s*\d{1,3}(?:\s*[-~]\s*\d{1,3})?\s+[가-힣A-Za-z‘"'(\[][^\n]{1,65}?[.·?!…:])[ \t]*(.*)$/gm, (m, heading, rest) => {
+    res = res.replace(/^[•●]?\s*(\d{1,3}\s*[:：]\s*\d{1,3}(?:\s*[-~,]\s*\d{1,3})*\s+[가-힣A-Za-z‘"'(\[][^\n]{1,65}?[.·?!…:])[ \t]*(.*)$/gm, (m, heading, rest) => {
       const cleanH = heading.replace(/\s*[:：]\s*/g, ':').trim();
       return rest ? `\n\n<div class="scf-verse-head">${cleanH}</div>\n\n${rest.trim()}` : `\n\n<div class="scf-verse-head">${cleanH}</div>\n\n`;
     });
@@ -1003,7 +1003,7 @@ function formatCommentaryText(text) {
       newLines.push(line);
       continue;
     }
-    const m = stripped.match(/^(\d{1,3}[:：]\d{1,3}(?:\s*[-~]\s*\d{1,3})?\s+[가-힣A-Za-z0-9‘"\'\(][^\n.·]+(?:[.\n·]|\.{3}))(.*)/);
+    const m = stripped.match(/^(\d{1,3}[:：]\d{1,3}(?:\s*[-~,]\s*\d{1,3})*\s+[가-힣A-Za-z0-9‘"\'\(][^\n.·]+(?:[.\n·]|\.{3}))(.*)/);
     if (m) {
       const heading = m[1].trim();
       const rest = m[2].trim();

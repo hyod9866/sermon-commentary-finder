@@ -637,8 +637,8 @@ function linkifyVerseRefsInDOM(targetContainer, plugin, ctxBook = 0, ctxCh = 0) 
     return list;
   };
 
-  // Pass 1: 책 이름 + 장:절 표기 (예: 창세기 1:16, 시 29:16; 44:10, 롬 3:21-4:25, 사도행전 20장 7절)
-  const explicitRe = /([1-3]?\s*[가-힣]{1,8}(?:\s*[1-3]서)?\s*\d{1,3}\s*[:：장편.]\s*\d{1,3}(?:\s*[-~–_＿]\s*\d{1,3}(?:\s*[:：]\s*\d{1,3})?)?(?:\s*[,;]\s*(?:\d{1,3}\s*[:：]\s*)?\d{1,3}(?:\s*[-~–_＿]\s*\d{1,3}(?:\s*[:：]\s*\d{1,3})?)?)*(?:\s*절)?)/g;
+  // Pass 1: 책 이름 + 장:절 표기 (예: 창세기 1:16, 시 29:16; 44:10, 롬 3:21-4:25, 왕하 18:3 이하, 창 18장)
+  const explicitRe = /([1-3]?\s*[가-힣]{1,8}(?:\s*[1-3]서)?\s*\d{1,3}\s*[:：장편.]\s*\d{1,3}(?:\s*[-~–_＿]\s*\d{1,3}(?:\s*[:：]\s*\d{1,3})?)?(?:\s*[,;]\s*(?:\d{1,3}\s*[:：]\s*)?\d{1,3}(?:\s*[-~–_＿]\s*\d{1,3}(?:\s*[:：]\s*\d{1,3})?)?)*(?:\s*(?:절|이하))?|[1-3]?\s*[가-힣]{1,8}(?:\s*[1-3]서)?\s*\d{1,3}\s*[장편](?:\s*이하)?)/g;
   for (const tNode of collectTextNodes()) {
     const text = tNode.nodeValue;
     explicitRe.lastIndex = 0;
@@ -649,11 +649,13 @@ function linkifyVerseRefsInDOM(targetContainer, plugin, ctxBook = 0, ctxCh = 0) 
 
     while ((m = explicitRe.exec(text)) !== null) {
       const refStr = m[1];
-      const parsed = parseMultiRef(refStr) || parseRef(refStr);
+      const isChapterOnly = /[장편](?:\s*이하)?\s*$/.test(refStr.trim());
+      const cleanRefStr = refStr.replace(/\s*이하\s*$/, '');
+      const parsed = parseMultiRef(cleanRefStr) || parseRef(cleanRefStr);
       const firstSeg = parsed?.segments?.[0];
       const chNum = firstSeg ? firstSeg.ch : parsed?.ch;
       const vNum = firstSeg ? firstSeg.v1 : parsed?.v1;
-      if (!parsed || !parsed.b || !chNum || !vNum) continue;
+      if (!parsed || !parsed.b || !chNum || (!vNum && !isChapterOnly)) continue;
 
       if (m.index > lastIdx) {
         frag.appendChild(document.createTextNode(text.slice(lastIdx, m.index)));
@@ -3487,15 +3489,18 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
       this.injectButtonsIntoBibleFinder();
     }));
 
-    // Alt+D 단축키로 주석/성경사전 검색창 포커스
+    // Alt+D 단축키로 주석/성경사전 검색창 포커스 (실제로 화면에 보이는 활성 탭일 때만 가로챔)
     this.registerDomEvent(window, 'keydown', (e) => {
       if (e.altKey && (e.key === 'd' || e.key === 'D' || e.code === 'KeyD') && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
         const activeLeaf = this.app.workspace.activeLeaf;
         const activeType = activeLeaf && activeLeaf.view && typeof activeLeaf.view.getViewType === 'function' ? activeLeaf.view.getViewType() : '';
+        const cel = activeLeaf && activeLeaf.view && activeLeaf.view.containerEl;
+        const isVis = !!(cel && cel.isConnected && cel.getBoundingClientRect().width > 0 && cel.getBoundingClientRect().height > 0);
+        if (!isVis) return;
         if (activeType === VIEW_TYPE_DICT) {
           e.preventDefault();
           e.stopPropagation();
-          const inp = activeLeaf.view.containerEl?.querySelector('.scf-dict-search-input');
+          const inp = cel.querySelector('.scf-dict-search-input');
           if (inp) {
             inp.focus();
             inp.select();
@@ -3503,7 +3508,7 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
         } else if (activeType === VIEW_TYPE) {
           e.preventDefault();
           e.stopPropagation();
-          const inp = activeLeaf.view.containerEl?.querySelector('.scf-input');
+          const inp = cel.querySelector('.scf-input');
           if (inp) {
             inp.focus();
             inp.select();
@@ -3779,15 +3784,24 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
   async showVersePopover(refStr, targetEl) {
     this.closeVersePopover();
 
-    const parsedSingle = parseRef(refStr);
-    const multi = parseMultiRef(refStr) || (parsedSingle ? {
+    const isToEnd = /이하\s*$/.test(String(refStr || '').trim());
+    const cleanRef = String(refStr || '').replace(/\s*이하\s*$/, '').trim();
+    const parsedSingle = parseRef(cleanRef);
+    const multi = parseMultiRef(cleanRef) || (parsedSingle ? {
       b: parsedSingle.b,
       bookRaw: BOOK_SHORT[parsedSingle.b] || BOOK_NAME[parsedSingle.b],
-      segments: [{ ch: parsedSingle.ch, v1: parsedSingle.v1, v2: parsedSingle.v2 }],
-      label: refLabel(parsedSingle, this)
+      segments: [{ ch: parsedSingle.ch, v1: parsedSingle.v1, v2: isToEnd ? 999 : parsedSingle.v2 }],
+      label: isToEnd ? `${refLabel(parsedSingle, this)} 이하` : refLabel(parsedSingle, this)
     } : null);
 
     if (!multi || !multi.segments || !multi.segments.length) return;
+    if (isToEnd) {
+      const lastSeg = multi.segments[multi.segments.length - 1];
+      lastSeg.v2 = 999;
+      if (!String(multi.label || '').includes('이하')) {
+        multi.label = `${multi.label || cleanRef} 이하`;
+      }
+    }
 
     const formattedRef = multi.label || refStr;
     const lines = [];
@@ -4777,7 +4791,7 @@ module.exports = class CommentaryFinderPlugin extends Plugin {
             if (chapMap) {
               const lines = [];
               const startV = v1 && v1 > 0 ? v1 : 1;
-              const endV = v2 && v2 >= startV ? v2 : (v1 > 0 ? v1 : chapMap.size);
+              const endV = v2 >= 999 ? chapMap.size : (v2 && v2 >= startV ? Math.min(v2, chapMap.size) : (v1 > 0 ? v1 : chapMap.size));
               for (let v = startV; v <= endV; v++) {
                 const vObj = chapMap.get(v);
                 const txt = vObj?.content || vObj?.text;

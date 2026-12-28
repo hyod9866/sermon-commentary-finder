@@ -817,7 +817,7 @@ function isStructuredGrandMarkdown(text) {
   if (!text) return false;
   return /(?:^|\n)#{1,4}\s+/.test(text)
     || /(?:^|\n):::(?:box|box-cont|meta)\b/.test(text)
-    || /【(?:도표|보감|원어연구|인물연구|주요주제|신학용어|고고학|배경|지명연구|특강|구속사적\s*개관)】/.test(text);
+    || /【(?:도표|보감|원어연구|인물연구|주요주제|신학용어|고고학|배경|지명연구|지리배경|난제해설|특강|풍습|과학|역사배경|구속사적\s*개관)】/.test(text);
 }
 
 function applyCrossRefLinksSafe(htmlOrMd) {
@@ -883,7 +883,7 @@ function formatStructuredGrandText(text) {
   });
 
   // 5. 검은 음영 반전 배지 헤더 (단독 행은 일체형 블록 헤더로, 다음 줄의 단독 볼드 소제목도 같은 행 우측에 나란히 결합; 반드시 앞뒤 빈 줄을 두어 뒤따르는 #### 헤딩이 본문으로 삼켜지지 않게 함)
-  res = res.replace(/^(?:\*\*)?【\s*(도표|보감|원어연구|인물연구|주요주제|신학용어|고고학|배경|지명연구|특강|풍습|과학|역사배경)\s*】([^\n]*)(?:\r?\n{1,2}\*\*(?!【|\d+\s*[:：])([^*\n]{1,80})\*\*[ \t]*(?=\r?\n|$))?$/gm, (m, tag, tail, nextSub) => {
+  res = res.replace(/^(?:\*\*)?【\s*(도표|보감|원어연구|인물연구|주요주제|신학용어|고고학|배경|지명연구|지리배경|난제해설|특강|풍습|과학|역사배경)\s*】([^\n]*)(?:\r?\n{1,2}\*\*(?!【|\d+\s*[:：])([^*\n]{1,80})\*\*[ \t]*(?=\r?\n|$))?$/gm, (m, tag, tail, nextSub) => {
     const t = tail.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().replace(/^[-–—:,]\s*/, '');
     const sub = nextSub ? nextSub.replace(/\s+/g, ' ').trim() : '';
     const combined = [t, sub].filter(Boolean).join(' · ').replace(/^(\d+(?:\s*[:：]\s*\d+(?:\s*[-~,]\s*\d+)?)?)\s*·\s*/, '$1  ');
@@ -891,7 +891,7 @@ function formatStructuredGrandText(text) {
       ? `\n\n<div class="scf-badge-head"><span class="scf-pill-black">${tag}</span><span class="scf-badge-title">${combined}</span></div>\n\n`
       : `\n\n<div class="scf-badge-head"><span class="scf-pill-black">${tag}</span></div>\n\n`;
   });
-  res = res.replace(/(?:\*\*)?【\s*(도표|보감|원어연구|인물연구|주요주제|신학용어|고고학|배경|지명연구|특강|풍습|과학|역사배경)\s*】([^*<\n]*)(?:\*\*)?/g, (m, tag, tail) => {
+  res = res.replace(/(?:\*\*)?【\s*(도표|보감|원어연구|인물연구|주요주제|신학용어|고고학|배경|지명연구|지리배경|난제해설|특강|풍습|과학|역사배경)\s*】([^*<\n]*)(?:\*\*)?/g, (m, tag, tail) => {
     const t = tail.trim().replace(/^[-–—:]\s*/, '');
     return t ? `<span class="scf-pill-black">${tag}</span> **${t}**` : `<span class="scf-pill-black">${tag}</span>`;
   });

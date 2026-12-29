@@ -2291,7 +2291,7 @@ button.scf-list-item,
   font-size: var(--scf-font-size, 15px) !important;
   line-height: 1.88 !important;
 }
-.scf-fulltext.scf-grand-article > div:not(.scf-chapter-hero-title):not(.scf-passage-box):not(.scf-badge-head):not(.scf-sermon-meta):not(.scf-table-wrap) {
+.scf-fulltext.scf-grand-article > div:not(.scf-chapter-hero-title):not(.scf-passage-box):not(.scf-badge-head):not(.scf-sermon-meta):not(.scf-table-wrap):not(.scf-verse-head):not(.scf-crossref-row):not(.scf-qt-item):not(.scf-maxim-row) {
   font-size: var(--scf-font-size, 15px) !important;
   line-height: 1.88 !important;
 }
